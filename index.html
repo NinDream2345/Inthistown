@@ -86,10 +86,11 @@
   <div class="field">
     <label for="modeSelect">Voice Engine</label>
     <select id="modeSelect">
-      <option value="mobile-en">Phone Safe: English Narrator (Zero Crash)</option>
-      <option value="mobile-ar">Phone Safe: Arabic Narrator (Zero Crash)</option>
-      <option value="pc-en">PC High-Quality: Kokoro Adam (Needs 4GB+ RAM)</option>
-      <option value="pc-ar">PC High-Quality: MMS Arabic (Needs 4GB+ RAM)</option>
+      <option value="mobile-adam">Phone Kokoro Adam (Lite ~40MB + WAV)</option>
+      <option value="mobile-en">Phone Safe: System English (Zero Crash)</option>
+      <option value="mobile-ar">Phone Safe: System Arabic (Zero Crash)</option>
+      <option value="pc-en">PC High-Quality: Kokoro Adam</option>
+      <option value="pc-ar">PC High-Quality: MMS Arabic</option>
     </select>
   </div>
 
@@ -130,16 +131,17 @@
     const status = document.getElementById('status');
 
     let kokoroTTS = null;
+    let currentDtype = null;
     let arabicTTS = null;
     let lastChunks = null;
     let lastSampleRate = 24000;
 
     if (isMobile) {
-      modeSelect.value = "mobile-en";
-      deviceBadge.innerText = "Mobile Mode Active (iPhone & Android Crash-Proof)";
+      modeSelect.value = "mobile-adam";
+      deviceBadge.innerText = "Mobile Mode: Kokoro Adam Lite Ready";
     } else {
       modeSelect.value = "pc-en";
-      deviceBadge.innerText = "Desktop Mode Active (Kokoro Adam AI Ready)";
+      deviceBadge.innerText = "Desktop Mode: Kokoro Adam Full Ready";
     }
 
     modeSelect.onchange = () => {
@@ -240,7 +242,7 @@
           await new Promise(r => setTimeout(r, pauseMs));
         }
       }
-      status.innerText = "Done! (Use Screen Record on iPhone/Android to save audio)";
+      status.innerText = "Done! Switch to 'Phone Kokoro Adam' if you want WAV download.";
     }
 
     window.generate = async function() {
@@ -255,22 +257,27 @@
       const sentences = rawText.match(/[^.!?؟!]+[.!?؟!]+|[^.!?؟!]+$/g).map(s => s.trim()).filter(Boolean);
 
       try {
-        if (mode.startsWith('mobile-')) {
+        if (mode === 'mobile-en' || mode === 'mobile-ar') {
           await speakMobile(sentences, mode === 'mobile-ar');
-        } else if (mode === 'pc-en') {
-          status.innerText = "Loading Kokoro Adam AI...";
+        } else if (mode === 'mobile-adam' || mode === 'pc-en') {
+          const wantedDtype = (mode === 'mobile-adam') ? "q4" : (navigator.gpu ? "fp32" : "q8");
+          const wantedDevice = (mode === 'mobile-adam') ? "wasm" : (navigator.gpu ? "webgpu" : "wasm");
+
+          status.innerText = mode === 'mobile-adam' ? "Loading Lite Kokoro Adam (~40MB)..." : "Loading Kokoro Adam AI...";
           await new Promise(r => setTimeout(r, 50));
-          if (!kokoroTTS) {
+
+          if (!kokoroTTS || currentDtype !== wantedDtype) {
             const { KokoroTTS } = await import(kokoroUrl);
-            const hasWebGPU = !!navigator.gpu;
             kokoroTTS = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
-              dtype: hasWebGPU ? "fp32" : "q8",
-              device: hasWebGPU ? "webgpu" : "wasm"
+              dtype: wantedDtype,
+              device: wantedDevice
             });
+            currentDtype = wantedDtype;
           }
+
           const chunks = [];
           for (let i = 0; i < sentences.length; i++) {
-            status.innerText = `Generating English ${i + 1} of ${sentences.length}...`;
+            status.innerText = `Generating Adam ${i + 1} of ${sentences.length}...`;
             await new Promise(r => setTimeout(r, 30));
             const result = await kokoroTTS.generate(sentences[i], { voice: "am_adam" });
             chunks.push(result.audio);
