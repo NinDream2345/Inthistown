@@ -86,9 +86,9 @@
   <div class="field">
     <label for="modeSelect">Voice Engine</label>
     <select id="modeSelect">
-      <option value="mobile-adam">Phone Kokoro Adam (Lite ~40MB + WAV)</option>
-      <option value="mobile-en">Phone Safe: System English (Zero Crash)</option>
-      <option value="mobile-ar">Phone Safe: System Arabic (Zero Crash)</option>
+      <option value="android-adam">Android Kokoro Adam (Fast GPU/Lite + WAV)</option>
+      <option value="iphone-cloud">iPhone Instant: Cloud Neural Male (+ WAV)</option>
+      <option value="iphone-ar">iPhone Instant: Cloud Arabic Male (+ WAV)</option>
       <option value="pc-en">PC High-Quality: Kokoro Adam</option>
       <option value="pc-ar">PC High-Quality: MMS Arabic</option>
     </select>
@@ -112,13 +112,15 @@
 
   <button id="btn" onclick="generate()">Generate Full Story</button>
   <div id="status">Ready!</div>
-  <audio id="player" controls></audio>
+  <audio id="player" controls playsinline></audio>
   <a id="downloadBtn" class="download-btn" download="in-this-town-voice.wav">Download Baked WAV</a>
   <script type="module">
     const kokoroUrl = "https://cdn." + "jsdelivr.net" + "/npm/kokoro-js@1.2.1/+esm";
     const transformersUrl = "https://cdn." + "jsdelivr.net" + "/npm/@huggingface/transformers@3.4.0/+esm";
 
-    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const isAndroid = /Android/i.test(navigator.userAgent);
+
     const modeSelect = document.getElementById('modeSelect');
     const deviceBadge = document.getElementById('deviceBadge');
     const textBox = document.getElementById('text');
@@ -136,9 +138,12 @@
     let lastChunks = null;
     let lastSampleRate = 24000;
 
-    if (isMobile) {
-      modeSelect.value = "mobile-adam";
-      deviceBadge.innerText = "Mobile Mode: Kokoro Adam Lite Ready";
+    if (isIOS) {
+      modeSelect.value = "iphone-cloud";
+      deviceBadge.innerText = "iPhone Mode: Instant Cloud Neural + WAV Ready";
+    } else if (isAndroid) {
+      modeSelect.value = "android-adam";
+      deviceBadge.innerText = "Android Mode: Kokoro Adam Fast + WAV Ready";
     } else {
       modeSelect.value = "pc-en";
       deviceBadge.innerText = "Desktop Mode: Kokoro Adam Full Ready";
@@ -149,7 +154,6 @@
       player.removeAttribute('src');
       player.load();
       downloadBtn.style.display = "none";
-      speechSynthesis.cancel();
 
       if (modeSelect.value.endsWith('-ar')) {
         textBox.value = "في هذه المدينة، كل منزل له باب أزرق. الجميع ما عداي. بالأمس استيقظت ووجدت ظرفاً أحمر على سريري.";
@@ -211,38 +215,26 @@
       return new Blob([buffer], { type: 'audio/wav' });
     }
 
-    async function speakMobile(sentences, isArabic) {
-      speechSynthesis.cancel();
-      const voices = speechSynthesis.getVoices();
-      const speed = parseFloat(speedSlider.value);
-      const pauseMs = parseFloat(pauseSlider.value) * 1000;
+    // Builds real WAV audio on iPhone without loading heavy RAM models
+    async function generateCloudWAV(sentences, isArabic) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
 
-      let chosenVoice = null;
-      if (isArabic) {
-        chosenVoice = voices.find(v => v.lang.startsWith('ar') && (v.name.includes('Maged') || v.name.includes('Tarik') || v.name.includes('Male'))) 
-                   || voices.find(v => v.lang.startsWith('ar'));
-      } else {
-        chosenVoice = voices.find(v => v.lang.startsWith('en') && (v.name.includes('Aaron') || v.name.includes('Daniel') || v.name.includes('Alex') || v.name.includes('Male')))
-                   || voices.find(v => v.lang.startsWith('en-US'));
-      }
+      const chunks = [];
+      lastSampleRate = audioCtx.sampleRate;
+      const voiceName = isArabic ? "Zeina" : "Matthew";
+      const apiBase = "https://api." + "streamelements.com" + "/kappa/v2/speech?voice=" + voiceName + "&text=";
 
       for (let i = 0; i < sentences.length; i++) {
-        status.innerText = `Speaking sentence ${i + 1} of ${sentences.length}...`;
-        await new Promise((resolve) => {
-          const u = new SpeechSynthesisUtterance(sentences[i]);
-          if (chosenVoice) u.voice = chosenVoice;
-          u.lang = isArabic ? 'ar-SA' : 'en-US';
-          u.rate = speed;
-          u.pitch = 1.0 + (speed - 1.0) * 0.7;
-          u.onend = resolve;
-          u.onerror = resolve;
-          speechSynthesis.speak(u);
-        });
-        if (pauseMs > 0 && i < sentences.length - 1) {
-          await new Promise(r => setTimeout(r, pauseMs));
-        }
+        status.innerText = `Generating sentence ${i + 1} of ${sentences.length}...`;
+        const res = await fetch(apiBase + encodeURIComponent(sentences[i]));
+        if (!res.ok) throw new Error("Cloud voice busy—try again in a moment.");
+        const arrayBuf = await res.arrayBuffer();
+        const decoded = await audioCtx.decodeAudioData(arrayBuf);
+        chunks.push(decoded.getChannelData(0));
       }
-      status.innerText = "Done! Switch to 'Phone Kokoro Adam' if you want WAV download.";
+      return chunks;
     }
 
     window.generate = async function() {
@@ -257,13 +249,21 @@
       const sentences = rawText.match(/[^.!?؟!]+[.!?؟!]+|[^.!?؟!]+$/g).map(s => s.trim()).filter(Boolean);
 
       try {
-        if (mode === 'mobile-en' || mode === 'mobile-ar') {
-          await speakMobile(sentences, mode === 'mobile-ar');
-        } else if (mode === 'mobile-adam' || mode === 'pc-en') {
-          const wantedDtype = (mode === 'mobile-adam') ? "q4" : (navigator.gpu ? "fp32" : "q8");
-          const wantedDevice = (mode === 'mobile-adam') ? "wasm" : (navigator.gpu ? "webgpu" : "wasm");
+        if (mode === 'iphone-cloud' || mode === 'iphone-ar') {
+          lastChunks = await generateCloudWAV(sentences, mode === 'iphone-ar');
+          rebuildAudio();
+          player.play().catch(() => {});
+          status.innerText = `Done! Tap Play on the bar or Download WAV.`;
+        } else if (mode === 'android-adam' || mode === 'pc-en') {
+          const isMobileRun = (mode === 'android-adam');
+          const hasWebGPU = !!navigator.gpu;
+          // Uses q4f16 on WebGPU Android/PC for much faster generation, or q4 on standard Android
+          const wantedDtype = isMobileRun ? (hasWebGPU ? "q4f16" : "q4") : (hasWebGPU ? "fp32" : "q8");
+          const wantedDevice = hasWebGPU ? "webgpu" : "wasm";
 
-          status.innerText = mode === 'mobile-adam' ? "Loading Lite Kokoro Adam (~40MB)..." : "Loading Kokoro Adam AI...";
+          status.innerText = isMobileRun
+            ? `Loading Kokoro Adam (${wantedDevice.toUpperCase()})...`
+            : "Loading Kokoro Adam AI...";
           await new Promise(r => setTimeout(r, 50));
 
           if (!kokoroTTS || currentDtype !== wantedDtype) {
@@ -278,14 +278,14 @@
           const chunks = [];
           for (let i = 0; i < sentences.length; i++) {
             status.innerText = `Generating Adam ${i + 1} of ${sentences.length}...`;
-            await new Promise(r => setTimeout(r, 30));
+            await new Promise(r => setTimeout(r, 20));
             const result = await kokoroTTS.generate(sentences[i], { voice: "am_adam" });
             chunks.push(result.audio);
             lastSampleRate = result.sampling_rate || 24000;
           }
           lastChunks = chunks;
           rebuildAudio();
-          player.play();
+          player.play().catch(() => {});
           status.innerText = `Done! Generated all ${sentences.length} sentences.`;
         } else {
           status.innerText = "Loading Arabic AI...";
@@ -297,14 +297,14 @@
           const chunks = [];
           for (let i = 0; i < sentences.length; i++) {
             status.innerText = `Generating Arabic ${i + 1} of ${sentences.length}...`;
-            await new Promise(r => setTimeout(r, 30));
+            await new Promise(r => setTimeout(r, 20));
             const result = await arabicTTS(sentences[i]);
             chunks.push(result.audio);
             lastSampleRate = result.sampling_rate || 16000;
           }
           lastChunks = chunks;
           rebuildAudio();
-          player.play();
+          player.play().catch(() => {});
           status.innerText = `Done! Generated all ${sentences.length} sentences.`;
         }
       } catch (err) {
