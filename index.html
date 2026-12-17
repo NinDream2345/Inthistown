@@ -14,14 +14,15 @@
       background: #121212;
       color: #fff;
     }
-    h2 {
-      font-size: 22px;
-      margin: 0 0 16px 0;
+    h2 { font-size: 22px; margin: 0 0 8px 0; text-align: center; }
+    #deviceBadge {
       text-align: center;
+      font-size: 12px;
+      color: #60a5fa;
+      margin-bottom: 16px;
+      font-weight: 600;
     }
-    .field {
-      margin-bottom: 14px;
-    }
+    .field { margin-bottom: 14px; }
     label {
       display: block;
       font-size: 14px;
@@ -38,11 +39,7 @@
       background: #1e1e1e;
       color: #fff;
     }
-    textarea {
-      height: 150px;
-      resize: vertical;
-      line-height: 1.4;
-    }
+    textarea { height: 150px; resize: vertical; line-height: 1.4; }
     .sliders {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -77,32 +74,22 @@
     }
     button:active { transform: scale(0.99); }
     button:disabled { background: #4b5563; cursor: not-allowed; }
-    a.download-btn {
-      background: #10b981;
-      margin-top: 12px;
-      display: none;
-    }
-    #status {
-      margin-top: 12px;
-      color: #a1a1aa;
-      font-size: 14px;
-      text-align: center;
-    }
-    audio {
-      margin-top: 16px;
-      width: 100%;
-      border-radius: 10px;
-    }
+    a.download-btn { background: #10b981; margin-top: 12px; display: none; }
+    #status { margin-top: 12px; color: #a1a1aa; font-size: 14px; text-align: center; }
+    audio { margin-top: 16px; width: 100%; border-radius: 10px; }
   </style>
 </head>
 <body>
   <h2>"In This Town" Voice Generator</h2>
+  <div id="deviceBadge">Detecting device...</div>
   
   <div class="field">
-    <label for="langSelect">Language / Voice</label>
-    <select id="langSelect">
-      <option value="en">English (Kokoro Adam)</option>
-      <option value="ar">Arabic (MMS Arabic Male)</option>
+    <label for="modeSelect">Voice Engine</label>
+    <select id="modeSelect">
+      <option value="mobile-en">Phone Safe: English Narrator (Zero Crash)</option>
+      <option value="mobile-ar">Phone Safe: Arabic Narrator (Zero Crash)</option>
+      <option value="pc-en">PC High-Quality: Kokoro Adam (Needs 4GB+ RAM)</option>
+      <option value="pc-ar">PC High-Quality: MMS Arabic (Needs 4GB+ RAM)</option>
     </select>
   </div>
 
@@ -123,20 +110,16 @@
   </div>
 
   <button id="btn" onclick="generate()">Generate Full Story</button>
-  <div id="status">Ready. Tap Generate to start!</div>
+  <div id="status">Ready!</div>
   <audio id="player" controls></audio>
   <a id="downloadBtn" class="download-btn" download="in-this-town-voice.wav">Download Baked WAV</a>
-
   <script type="module">
     const kokoroUrl = "https://cdn." + "jsdelivr.net" + "/npm/kokoro-js@1.2.1/+esm";
     const transformersUrl = "https://cdn." + "jsdelivr.net" + "/npm/@huggingface/transformers@3.4.0/+esm";
 
-    let kokoroTTS = null;
-    let arabicTTS = null;
-    let lastChunks = null;
-    let lastSampleRate = 24000;
-
-    const langSelect = document.getElementById('langSelect');
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    const modeSelect = document.getElementById('modeSelect');
+    const deviceBadge = document.getElementById('deviceBadge');
     const textBox = document.getElementById('text');
     const speedSlider = document.getElementById('speedSlider');
     const speedVal = document.getElementById('speedVal');
@@ -146,19 +129,32 @@
     const downloadBtn = document.getElementById('downloadBtn');
     const status = document.getElementById('status');
 
-    langSelect.onchange = () => {
-      // Clear previous audio so switching languages doesn't replay the old language
+    let kokoroTTS = null;
+    let arabicTTS = null;
+    let lastChunks = null;
+    let lastSampleRate = 24000;
+
+    if (isMobile) {
+      modeSelect.value = "mobile-en";
+      deviceBadge.innerText = "Mobile Mode Active (iPhone & Android Crash-Proof)";
+    } else {
+      modeSelect.value = "pc-en";
+      deviceBadge.innerText = "Desktop Mode Active (Kokoro Adam AI Ready)";
+    }
+
+    modeSelect.onchange = () => {
       lastChunks = null;
       player.removeAttribute('src');
       player.load();
       downloadBtn.style.display = "none";
-      status.innerText = "Language changed. Tap Generate Full Story!";
+      speechSynthesis.cancel();
 
-      if (langSelect.value === 'ar') {
+      if (modeSelect.value.endsWith('-ar')) {
         textBox.value = "في هذه المدينة، كل منزل له باب أزرق. الجميع ما عداي. بالأمس استيقظت ووجدت ظرفاً أحمر على سريري.";
       } else {
         textBox.value = "In this town, every house has a blue door. Everyone except me. Yesterday, I woke up and saw a red envelope on my bed.";
       }
+      status.innerText = "Voice changed. Tap Generate Full Story!";
     };
 
     function rebuildAudio() {
@@ -213,22 +209,57 @@
       return new Blob([buffer], { type: 'audio/wav' });
     }
 
+    async function speakMobile(sentences, isArabic) {
+      speechSynthesis.cancel();
+      const voices = speechSynthesis.getVoices();
+      const speed = parseFloat(speedSlider.value);
+      const pauseMs = parseFloat(pauseSlider.value) * 1000;
+
+      let chosenVoice = null;
+      if (isArabic) {
+        chosenVoice = voices.find(v => v.lang.startsWith('ar') && (v.name.includes('Maged') || v.name.includes('Tarik') || v.name.includes('Male'))) 
+                   || voices.find(v => v.lang.startsWith('ar'));
+      } else {
+        chosenVoice = voices.find(v => v.lang.startsWith('en') && (v.name.includes('Aaron') || v.name.includes('Daniel') || v.name.includes('Alex') || v.name.includes('Male')))
+                   || voices.find(v => v.lang.startsWith('en-US'));
+      }
+
+      for (let i = 0; i < sentences.length; i++) {
+        status.innerText = `Speaking sentence ${i + 1} of ${sentences.length}...`;
+        await new Promise((resolve) => {
+          const u = new SpeechSynthesisUtterance(sentences[i]);
+          if (chosenVoice) u.voice = chosenVoice;
+          u.lang = isArabic ? 'ar-SA' : 'en-US';
+          u.rate = speed;
+          u.pitch = 1.0 + (speed - 1.0) * 0.7;
+          u.onend = resolve;
+          u.onerror = resolve;
+          speechSynthesis.speak(u);
+        });
+        if (pauseMs > 0 && i < sentences.length - 1) {
+          await new Promise(r => setTimeout(r, pauseMs));
+        }
+      }
+      status.innerText = "Done! (Use Screen Record on iPhone/Android to save audio)";
+    }
+
     window.generate = async function() {
       const btn = document.getElementById('btn');
       const rawText = textBox.value.trim();
-      const lang = langSelect.value;
+      const mode = modeSelect.value;
       if (!rawText) return;
 
       btn.disabled = true;
       downloadBtn.style.display = "none";
-      status.innerText = "Loading AI voice model (first time takes ~15s)...";
-      await new Promise(r => setTimeout(r, 50));
+
+      const sentences = rawText.match(/[^.!?؟!]+[.!?؟!]+|[^.!?؟!]+$/g).map(s => s.trim()).filter(Boolean);
 
       try {
-        const sentences = rawText.match(/[^.!?؟!]+[.!?؟!]+|[^.!?؟!]+$/g).map(s => s.trim()).filter(Boolean);
-        const chunks = [];
-
-        if (lang === 'en') {
+        if (mode.startsWith('mobile-')) {
+          await speakMobile(sentences, mode === 'mobile-ar');
+        } else if (mode === 'pc-en') {
+          status.innerText = "Loading Kokoro Adam AI...";
+          await new Promise(r => setTimeout(r, 50));
           if (!kokoroTTS) {
             const { KokoroTTS } = await import(kokoroUrl);
             const hasWebGPU = !!navigator.gpu;
@@ -237,7 +268,7 @@
               device: hasWebGPU ? "webgpu" : "wasm"
             });
           }
-
+          const chunks = [];
           for (let i = 0; i < sentences.length; i++) {
             status.innerText = `Generating English ${i + 1} of ${sentences.length}...`;
             await new Promise(r => setTimeout(r, 30));
@@ -245,12 +276,18 @@
             chunks.push(result.audio);
             lastSampleRate = result.sampling_rate || 24000;
           }
+          lastChunks = chunks;
+          rebuildAudio();
+          player.play();
+          status.innerText = `Done! Generated all ${sentences.length} sentences.`;
         } else {
+          status.innerText = "Loading Arabic AI...";
+          await new Promise(r => setTimeout(r, 50));
           if (!arabicTTS) {
             const { pipeline } = await import(transformersUrl);
             arabicTTS = await pipeline("text-to-speech", "Xenova/mms-tts-ara");
           }
-
+          const chunks = [];
           for (let i = 0; i < sentences.length; i++) {
             status.innerText = `Generating Arabic ${i + 1} of ${sentences.length}...`;
             await new Promise(r => setTimeout(r, 30));
@@ -258,13 +295,11 @@
             chunks.push(result.audio);
             lastSampleRate = result.sampling_rate || 16000;
           }
+          lastChunks = chunks;
+          rebuildAudio();
+          player.play();
+          status.innerText = `Done! Generated all ${sentences.length} sentences.`;
         }
-
-        lastChunks = chunks;
-        rebuildAudio();
-        player.play();
-
-        status.innerText = `Done! Generated all ${sentences.length} sentences.`;
       } catch (err) {
         status.innerText = "Error: " + err.message;
       }
