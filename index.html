@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>"In This Town" Generator (English + Arabic)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 560px; margin: 40px auto; padding: 20px; background: #121212; color: #fff; }
+    textarea { width: 100%; height: 150px; font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #333; background: #1e1e1e; color: #fff; box-sizing: border-box; }
+    .controls { margin: 15px 0; display: flex; flex-wrap: wrap; gap: 15px; align-items: center; }
+    select { padding: 8px 12px; font-size: 15px; border-radius: 8px; background: #1e1e1e; color: #fff; border: 1px solid #444; }
+    button, a.download-btn { padding: 12px 20px; font-size: 16px; font-weight: bold; background: #3b82f6; color: white; border: none; border-radius: 8px; cursor: pointer; text-decoration: none; display: inline-block; }
+    button:disabled { background: #555; cursor: not-allowed; }
+    a.download-btn { background: #10b981; margin-top: 12px; display: none; }
+    #status { margin-top: 12px; color: #a1a1aa; font-size: 14px; }
+    audio { margin-top: 15px; width: 100%; }
+  </style>
+</head>
+<body>
+  <h2>"In This Town" Voice Generator</h2>
+  
+  <div class="controls">
+    <label>Language / Voice:</label>
+    <select id="langSelect">
+      <option value="en">English (Kokoro Adam)</option>
+      <option value="ar">Arabic (MMS Arabic Male)</option>
+    </select>
+  </div>
+
+  <textarea id="text" dir="auto">In this town, every house has a blue door. Everyone except me. Yesterday, I woke up and saw a red envelope on my bed.</textarea>
+  
+  <div class="controls">
+    <label>Speed & Pitch: <span id="speedVal">1.35</span>x</label>
+    <input type="range" id="speedSlider" min="1.0" max="1.6" step="0.05" value="1.35">
+    
+    <label>Pause: <span id="pauseVal">0.3</span>s</label>
+    <input type="range" id="pauseSlider" min="0.0" max="1.0" step="0.1" value="0.3">
+  </div>
+
+  <button id="btn" onclick="generate()">Generate Full Story</button>
+  <div id="status">Ready. Pick English or Arabic above!</div>
+  <audio id="player" controls></audio>
+  <a id="downloadBtn" class="download-btn" download="in-this-town-voice.wav">Download Baked WAV</a>
+
+  <script type="module">
+    const kokoroUrl = "https://cdn." + "jsdelivr.net" + "/npm/kokoro-js@1.2.1/+esm";
+    const transformersUrl = "https://cdn." + "jsdelivr.net" + "/npm/@huggingface/transformers@3.4.0/+esm";
+
+    let kokoroTTS = null;
+    let arabicTTS = null;
+    let lastChunks = null;
+    let lastSampleRate = 24000;
+
+    const langSelect = document.getElementById('langSelect');
+    const textBox = document.getElementById('text');
+    const speedSlider = document.getElementById('speedSlider');
+    const speedVal = document.getElementById('speedVal');
+    const pauseSlider = document.getElementById('pauseSlider');
+    const pauseVal = document.getElementById('pauseVal');
+    const player = document.getElementById('player');
+    const downloadBtn = document.getElementById('downloadBtn');
+
+    langSelect.onchange = () => {
+      if (langSelect.value === 'ar') {
+        textBox.value = "في هذه المدينة، كل منزل له باب أزرق. الجميع ما عداي. بالأمس استيقظت ووجدت ظرفاً أحمر على سريري.";
+      } else {
+        textBox.value = "In this town, every house has a blue door. Everyone except me. Yesterday, I woke up and saw a red envelope on my bed.";
+      }
+    };
+
+    function rebuildAudio() {
+      if (!lastChunks) return;
+      const speed = parseFloat(speedSlider.value);
+      const pause = parseFloat(pauseSlider.value);
+      const bakedRate = Math.round(lastSampleRate * speed);
+      const blob = mergeAudioChunks(lastChunks, lastSampleRate, bakedRate, pause);
+      const url = URL.createObjectURL(blob);
+      
+      player.src = url;
+      downloadBtn.href = url;
+      downloadBtn.style.display = "inline-block";
+    }
+
+    speedSlider.oninput = () => { speedVal.innerText = speedSlider.value; rebuildAudio(); };
+    pauseSlider.oninput = () => { pauseVal.innerText = pauseSlider.value; rebuildAudio(); };
+
+    function mergeAudioChunks(chunks, baseRate, outputRate, pauseSeconds) {
+      const pauseSamples = Math.floor(baseRate * pauseSeconds);
+      const totalLength = chunks.reduce((sum, arr) => sum + arr.length + pauseSamples, 0);
+      const merged = new Float32Array(totalLength);
+      let offset = 0;
+
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.length + pauseSamples;
+      }
+
+      const buffer = new ArrayBuffer(44 + merged.length * 2);
+      const view = new DataView(buffer);
+      const writeString = (pos, str) => { for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i)); };
+
+      writeString(0, 'RIFF');
+      view.setUint32(4, 36 + merged.length * 2, true);
+      writeString(8, 'WAVE');
+      writeString(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, outputRate, true);
+      view.setUint32(28, outputRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeString(36, 'data');
+      view.setUint32(40, merged.length * 2, true);
+
+      for (let i = 0; i < merged.length; i++) {
+        const s = Math.max(-1, Math.min(1, merged[i]));
+        view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      }
+      return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    window.generate = async function() {
+      const btn = document.getElementById('btn');
+      const status = document.getElementById('status');
+      const rawText = textBox.value.trim();
+      const lang = langSelect.value;
+      if (!rawText) return;
+
+      btn.disabled = true;
+      downloadBtn.style.display = "none";
+      status.innerText = "Loading AI voice model (first time takes ~15 seconds)...";
+      await new Promise(r => setTimeout(r, 50));
+
+      try {
+        // Splits by both English (.!?) and Arabic (؟!) punctuation
+        const sentences = rawText.match(/[^.!?؟!]+[.!?؟!]+|[^.!?؟!]+$/g).map(s => s.trim()).filter(Boolean);
+        const chunks = [];
+
+        if (lang === 'en') {
+          if (!kokoroTTS) {
+            const { KokoroTTS } = await import(kokoroUrl);
+            const hasWebGPU = !!navigator.gpu;
+            kokoroTTS = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
+              dtype: hasWebGPU ? "fp32" : "q8",
+              device: hasWebGPU ? "webgpu" : "wasm"
+            });
+          }
+
+          for (let i = 0; i < sentences.length; i++) {
+            status.innerText = `Generating English sentence ${i + 1} of ${sentences.length}...`;
+            await new Promise(r => setTimeout(r, 30));
+            const result = await kokoroTTS.generate(sentences[i], { voice: "am_adam" });
+            chunks.push(result.audio);
+            lastSampleRate = result.sampling_rate || 24000;
+          }
+        } else {
+          if (!arabicTTS) {
+            const { pipeline } = await import(transformersUrl);
+            arabicTTS = await pipeline("text-to-speech", "Xenova/mms-tts-ara");
+          }
+
+          for (let i = 0; i < sentences.length; i++) {
+            status.innerText = `Generating Arabic sentence ${i + 1} of ${sentences.length}...`;
+            await new Promise(r => setTimeout(r, 30));
+            const result = await arabicTTS(sentences[i]);
+            chunks.push(result.audio);
+            lastSampleRate = result.sampling_rate || 16000;
+          }
+        }
+
+        lastChunks = chunks;
+        rebuildAudio();
+        player.play();
+
+        status.innerText = `Done! Generated all ${sentences.length} sentences.`;
+      } catch (err) {
+        status.innerText = "Error: " + err.message;
+      }
+      btn.disabled = false;
+    }
+  </script>
+</body>
+</html>
