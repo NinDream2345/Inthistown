@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-  <title>"In This Town" Voice Generator</title>
+  <title>"In This Town" Story Voice Generator</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -25,7 +25,7 @@
     .field { margin-bottom: 14px; }
     label {
       display: block;
-      font-size: 14px;
+      font-size: 13px;
       color: #d4d4d8;
       margin-bottom: 6px;
       font-weight: 600;
@@ -42,9 +42,12 @@
     textarea { height: 150px; resize: vertical; line-height: 1.4; }
     .sliders {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 10px;
       margin-bottom: 16px;
+    }
+    @media (max-width: 480px) {
+      .sliders { grid-template-columns: 1fr; }
     }
     .slider-box {
       background: #1e1e1e;
@@ -80,17 +83,18 @@
   </style>
 </head>
 <body>
-  <h2>"In This Town" Voice Generator</h2>
+  <h2>"In This Town" Story Generator</h2>
   <div id="deviceBadge">Detecting device...</div>
   
   <div class="field">
-    <label for="modeSelect">Voice Engine</label>
-    <select id="modeSelect">
-      <option value="android-adam">Android Kokoro Adam (Fast GPU/Lite + WAV)</option>
-      <option value="iphone-cloud">iPhone Instant: Cloud Neural Male (+ WAV)</option>
-      <option value="iphone-ar">iPhone Instant: Cloud Arabic Male (+ WAV)</option>
-      <option value="pc-en">PC High-Quality: Kokoro Adam</option>
-      <option value="pc-ar">PC High-Quality: MMS Arabic</option>
+    <label for="voiceSelect">Narrator Voice</label>
+    <select id="voiceSelect">
+      <option value="am_michael">Kokoro Michael (Warm, Emotional Male - Best for True Stories)</option>
+      <option value="am_fenrir">Kokoro Fenrir (Deep, Serious & Cinematic Male)</option>
+      <option value="am_adam">Kokoro Adam (Classic "In This Town" Male)</option>
+      <option value="am_onyx">Kokoro Onyx (Low, Calm & Reflective Male)</option>
+      <option value="bm_george">Kokoro George (Gentle British Male)</option>
+      <option value="ar_mms">Arabic Male (MMS Arabic)</option>
     </select>
   </div>
 
@@ -101,31 +105,35 @@
   
   <div class="sliders">
     <div class="slider-box">
-      <label>Speed & Pitch: <span id="speedVal">1.35</span>x</label>
-      <input type="range" id="speedSlider" min="1.0" max="1.6" step="0.05" value="1.35">
+      <label>Speed: <span id="speedVal">0.95</span>x</label>
+      <input type="range" id="speedSlider" min="0.70" max="1.50" step="0.05" value="0.95">
     </div>
     <div class="slider-box">
-      <label>Pause: <span id="pauseVal">0.3</span>s</label>
-      <input type="range" id="pauseSlider" min="0.0" max="1.0" step="0.1" value="0.3">
+      <label>Pitch: <span id="pitchVal">1.00</span>x</label>
+      <input type="range" id="pitchSlider" min="0.75" max="1.35" step="0.05" value="1.00">
+    </div>
+    <div class="slider-box">
+      <label>Pause: <span id="pauseVal">0.5</span>s</label>
+      <input type="range" id="pauseSlider" min="0.0" max="1.2" step="0.1" value="0.5">
     </div>
   </div>
 
-  <button id="btn" onclick="generate()">Generate Full Story</button>
-  <div id="status">Ready!</div>
+  <button id="btn" onclick="generate()">Generate Story Voice</button>
+  <div id="status">Ready. Adjust Speed, Pitch, and Pause independently!</div>
   <audio id="player" controls playsinline></audio>
-  <a id="downloadBtn" class="download-btn" download="in-this-town-voice.wav">Download Baked WAV</a>
+  <a id="downloadBtn" class="download-btn" download="story-voice.wav">Download Baked WAV</a>
   <script type="module">
     const kokoroUrl = "https://cdn." + "jsdelivr.net" + "/npm/kokoro-js@1.2.1/+esm";
     const transformersUrl = "https://cdn." + "jsdelivr.net" + "/npm/@huggingface/transformers@3.4.0/+esm";
 
-    const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
     const isAndroid = /Android/i.test(navigator.userAgent);
-
-    const modeSelect = document.getElementById('modeSelect');
+    const voiceSelect = document.getElementById('voiceSelect');
     const deviceBadge = document.getElementById('deviceBadge');
     const textBox = document.getElementById('text');
     const speedSlider = document.getElementById('speedSlider');
     const speedVal = document.getElementById('speedVal');
+    const pitchSlider = document.getElementById('pitchSlider');
+    const pitchVal = document.getElementById('pitchVal');
     const pauseSlider = document.getElementById('pauseSlider');
     const pauseVal = document.getElementById('pauseVal');
     const player = document.getElementById('player');
@@ -133,61 +141,66 @@
     const status = document.getElementById('status');
 
     let kokoroTTS = null;
-    let currentDtype = null;
     let arabicTTS = null;
-    let lastChunks = null;
+    let lastRawChunks = null;
     let lastSampleRate = 24000;
 
-    if (isIOS) {
-      modeSelect.value = "iphone-cloud";
-      deviceBadge.innerText = "iPhone Mode: Instant Cloud Neural + WAV Ready";
-    } else if (isAndroid) {
-      modeSelect.value = "android-adam";
-      deviceBadge.innerText = "Android Mode: Kokoro Adam Fast + WAV Ready";
-    } else {
-      modeSelect.value = "pc-en";
-      deviceBadge.innerText = "Desktop Mode: Kokoro Adam Full Ready";
-    }
+    deviceBadge.innerText = isAndroid
+      ? "Android Lite Mode Ready (Separate Speed & Pitch)"
+      : "Desktop Mode Ready (Separate Speed & Pitch)";
 
-    modeSelect.onchange = () => {
-      lastChunks = null;
-      player.removeAttribute('src');
-      player.load();
-      downloadBtn.style.display = "none";
-
-      if (modeSelect.value.endsWith('-ar')) {
-        textBox.value = "في هذه المدينة، كل منزل له باب أزرق. الجميع ما عداي. بالأمس استيقظت ووجدت ظرفاً أحمر على سريري.";
-      } else {
-        textBox.value = "In this town, every house has a blue door. Everyone except me. Yesterday, I woke up and saw a red envelope on my bed.";
+    voiceSelect.onchange = () => {
+      if (voiceSelect.value === 'ar_mms' && !/[\u0600-\u06FF]/.test(textBox.value)) {
+        textBox.value = "في هذه المدينة، كل منزل له باب أزرق. الجميع ما عداي.";
       }
-      status.innerText = "Voice changed. Tap Generate Full Story!";
+      if (lastRawChunks) rebuildAudio();
     };
 
-    function rebuildAudio() {
-      if (!lastChunks) return;
-      const speed = parseFloat(speedSlider.value);
-      const pause = parseFloat(pauseSlider.value);
-      const bakedRate = Math.round(lastSampleRate * speed);
-      const blob = mergeAudioChunks(lastChunks, lastSampleRate, bakedRate, pause);
-      const url = URL.createObjectURL(blob);
-      
-      player.src = url;
-      downloadBtn.href = url;
-      downloadBtn.style.display = "block";
-    }
-
-    speedSlider.oninput = () => { speedVal.innerText = speedSlider.value; rebuildAudio(); };
-    pauseSlider.oninput = () => { pauseVal.innerText = pauseSlider.value; rebuildAudio(); };
-
-    function mergeAudioChunks(chunks, baseRate, outputRate, pauseSeconds) {
+    // Independent Pitch-Shifting + Time-Stretching using OfflineAudioContext + Granular Resampling
+    function processPitchAndSpeed(chunks, baseRate, speed, pitch, pauseSeconds) {
+      // Step 1: Resample each chunk for independent pitch shift (changes pitch & length)
+      // Step 2: Time-stretch back so final speed matches `speed` cleanly
       const pauseSamples = Math.floor(baseRate * pauseSeconds);
-      const totalLength = chunks.reduce((sum, arr) => sum + arr.length + pauseSamples, 0);
-      const merged = new Float32Array(totalLength);
-      let offset = 0;
+      const processedChunks = [];
 
       for (const chunk of chunks) {
-        merged.set(chunk, offset);
-        offset += chunk.length + pauseSamples;
+        // Resample factor for pitch: higher pitch = fewer samples played at baseRate
+        const pitchStep = pitch;
+        const pitchedLen = Math.floor(chunk.length / pitchStep);
+        const pitched = new Float32Array(pitchedLen);
+        for (let i = 0; i < pitchedLen; i++) {
+          const idx = i * pitchStep;
+          const i0 = Math.floor(idx);
+          const i1 = Math.min(chunk.length - 1, i0 + 1);
+          const frac = idx - i0;
+          pitched[i] = chunk[i0] * (1 - frac) + chunk[i1] * frac;
+        }
+
+        // Now stretch/compress `pitched` using overlap-add (WSOLA-lite) so playback duration matches `chunk.length / speed`
+        const targetLen = Math.floor(chunk.length / speed);
+        const stretched = new Float32Array(targetLen);
+        const winSize = Math.floor(baseRate * 0.04); // 40ms window
+        const hopOut = Math.floor(winSize / 2);
+        const ratio = pitched.length / targetLen;
+
+        for (let outPos = 0; outPos < targetLen - winSize; outPos += hopOut) {
+          const inPos = Math.floor(outPos * ratio);
+          for (let j = 0; j < winSize; j++) {
+            if (inPos + j < pitched.length && outPos + j < targetLen) {
+              const win = 0.5 * (1 - Math.cos((2 * Math.PI * j) / winSize));
+              stretched[outPos + j] += pitched[inPos + j] * win;
+            }
+          }
+        }
+        processedChunks.push(stretched);
+      }
+
+      const totalLength = processedChunks.reduce((sum, arr) => sum + arr.length + pauseSamples, 0);
+      const merged = new Float32Array(totalLength);
+      let offset = 0;
+      for (const c of processedChunks) {
+        merged.set(c, offset);
+        offset += c.length + pauseSamples;
       }
 
       const buffer = new ArrayBuffer(44 + merged.length * 2);
@@ -201,8 +214,8 @@
       view.setUint32(16, 16, true);
       view.setUint16(20, 1, true);
       view.setUint16(22, 1, true);
-      view.setUint32(24, outputRate, true);
-      view.setUint32(28, outputRate * 2, true);
+      view.setUint32(24, baseRate, true);
+      view.setUint32(28, baseRate * 2, true);
       view.setUint16(32, 2, true);
       view.setUint16(34, 16, true);
       writeString(36, 'data');
@@ -215,32 +228,27 @@
       return new Blob([buffer], { type: 'audio/wav' });
     }
 
-    // Builds real WAV audio on iPhone without loading heavy RAM models
-    async function generateCloudWAV(sentences, isArabic) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const audioCtx = new AudioCtx();
-      if (audioCtx.state === 'suspended') await audioCtx.resume();
+    function rebuildAudio() {
+      if (!lastRawChunks) return;
+      const speed = parseFloat(speedSlider.value);
+      const pitch = parseFloat(pitchSlider.value);
+      const pause = parseFloat(pauseSlider.value);
 
-      const chunks = [];
-      lastSampleRate = audioCtx.sampleRate;
-      const voiceName = isArabic ? "Zeina" : "Matthew";
-      const apiBase = "https://api." + "streamelements.com" + "/kappa/v2/speech?voice=" + voiceName + "&text=";
-
-      for (let i = 0; i < sentences.length; i++) {
-        status.innerText = `Generating sentence ${i + 1} of ${sentences.length}...`;
-        const res = await fetch(apiBase + encodeURIComponent(sentences[i]));
-        if (!res.ok) throw new Error("Cloud voice busy—try again in a moment.");
-        const arrayBuf = await res.arrayBuffer();
-        const decoded = await audioCtx.decodeAudioData(arrayBuf);
-        chunks.push(decoded.getChannelData(0));
-      }
-      return chunks;
+      const blob = processPitchAndSpeed(lastRawChunks, lastSampleRate, speed, pitch, pause);
+      const url = URL.createObjectURL(blob);
+      player.src = url;
+      downloadBtn.href = url;
+      downloadBtn.style.display = "block";
     }
+
+    speedSlider.oninput = () => { speedVal.innerText = parseFloat(speedSlider.value).toFixed(2); rebuildAudio(); };
+    pitchSlider.oninput = () => { pitchVal.innerText = parseFloat(pitchSlider.value).toFixed(2); rebuildAudio(); };
+    pauseSlider.oninput = () => { pauseVal.innerText = parseFloat(pauseSlider.value).toFixed(1); rebuildAudio(); };
 
     window.generate = async function() {
       const btn = document.getElementById('btn');
       const rawText = textBox.value.trim();
-      const mode = modeSelect.value;
+      const selectedVoice = voiceSelect.value;
       if (!rawText) return;
 
       btn.disabled = true;
@@ -249,45 +257,7 @@
       const sentences = rawText.match(/[^.!?؟!]+[.!?؟!]+|[^.!?؟!]+$/g).map(s => s.trim()).filter(Boolean);
 
       try {
-        if (mode === 'iphone-cloud' || mode === 'iphone-ar') {
-          lastChunks = await generateCloudWAV(sentences, mode === 'iphone-ar');
-          rebuildAudio();
-          player.play().catch(() => {});
-          status.innerText = `Done! Tap Play on the bar or Download WAV.`;
-        } else if (mode === 'android-adam' || mode === 'pc-en') {
-          const isMobileRun = (mode === 'android-adam');
-          const hasWebGPU = !!navigator.gpu;
-          // Uses q4f16 on WebGPU Android/PC for much faster generation, or q4 on standard Android
-          const wantedDtype = isMobileRun ? (hasWebGPU ? "q4f16" : "q4") : (hasWebGPU ? "fp32" : "q8");
-          const wantedDevice = hasWebGPU ? "webgpu" : "wasm";
-
-          status.innerText = isMobileRun
-            ? `Loading Kokoro Adam (${wantedDevice.toUpperCase()})...`
-            : "Loading Kokoro Adam AI...";
-          await new Promise(r => setTimeout(r, 50));
-
-          if (!kokoroTTS || currentDtype !== wantedDtype) {
-            const { KokoroTTS } = await import(kokoroUrl);
-            kokoroTTS = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
-              dtype: wantedDtype,
-              device: wantedDevice
-            });
-            currentDtype = wantedDtype;
-          }
-
-          const chunks = [];
-          for (let i = 0; i < sentences.length; i++) {
-            status.innerText = `Generating Adam ${i + 1} of ${sentences.length}...`;
-            await new Promise(r => setTimeout(r, 20));
-            const result = await kokoroTTS.generate(sentences[i], { voice: "am_adam" });
-            chunks.push(result.audio);
-            lastSampleRate = result.sampling_rate || 24000;
-          }
-          lastChunks = chunks;
-          rebuildAudio();
-          player.play().catch(() => {});
-          status.innerText = `Done! Generated all ${sentences.length} sentences.`;
-        } else {
+        if (selectedVoice === 'ar_mms') {
           status.innerText = "Loading Arabic AI...";
           await new Promise(r => setTimeout(r, 50));
           if (!arabicTTS) {
@@ -302,11 +272,37 @@
             chunks.push(result.audio);
             lastSampleRate = result.sampling_rate || 16000;
           }
-          lastChunks = chunks;
-          rebuildAudio();
-          player.play().catch(() => {});
-          status.innerText = `Done! Generated all ${sentences.length} sentences.`;
+          lastRawChunks = chunks;
+        } else {
+          const hasWebGPU = !!navigator.gpu;
+          const wantedDtype = isAndroid ? (hasWebGPU ? "q4f16" : "q4") : (hasWebGPU ? "fp32" : "q8");
+          const wantedDevice = hasWebGPU ? "webgpu" : "wasm";
+
+          status.innerText = "Loading Kokoro AI Voice...";
+          await new Promise(r => setTimeout(r, 50));
+
+          if (!kokoroTTS) {
+            const { KokoroTTS } = await import(kokoroUrl);
+            kokoroTTS = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
+              dtype: wantedDtype,
+              device: wantedDevice
+            });
+          }
+
+          const chunks = [];
+          for (let i = 0; i < sentences.length; i++) {
+            status.innerText = `Generating sentence ${i + 1} of ${sentences.length}...`;
+            await new Promise(r => setTimeout(r, 20));
+            const result = await kokoroTTS.generate(sentences[i], { voice: selectedVoice });
+            chunks.push(result.audio);
+            lastSampleRate = result.sampling_rate || 24000;
+          }
+          lastRawChunks = chunks;
         }
+
+        rebuildAudio();
+        player.play().catch(() => {});
+        status.innerText = "Done! Tweak Speed, Pitch, or Pause anytime—Download updates live.";
       } catch (err) {
         status.innerText = "Error: " + err.message;
       }
