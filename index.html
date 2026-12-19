@@ -84,16 +84,16 @@
 </head>
 <body>
   <h2>"In This Town" Story Generator</h2>
-  <div id="deviceBadge">Detecting device...</div>
+  <div id="deviceBadge">Detecting hardware...</div>
   
   <div class="field">
-    <label for="voiceSelect">Narrator Voice</label>
+    <label for="voiceSelect">Narrator Voice (Each Saves Its Own Settings)</label>
     <select id="voiceSelect">
-      <option value="am_michael">Kokoro Michael (Warm, Emotional Male - Best for True Stories)</option>
-      <option value="am_fenrir">Kokoro Fenrir (Deep, Serious & Cinematic Male)</option>
-      <option value="am_adam">Kokoro Adam (Classic "In This Town" Male)</option>
-      <option value="am_onyx">Kokoro Onyx (Low, Calm & Reflective Male)</option>
-      <option value="bm_george">Kokoro George (Gentle British Male)</option>
+      <option value="am_michael">Kokoro Michael (Warm & Emotional - True Stories)</option>
+      <option value="am_fenrir">Kokoro Fenrir (Deep & Cinematic Storytelling)</option>
+      <option value="am_adam">Kokoro Adam (Classic "In This Town" Style)</option>
+      <option value="am_onyx">Kokoro Onyx (Low, Calm & Reflective)</option>
+      <option value="bm_george">Kokoro George (Gentle British Narrator)</option>
       <option value="ar_mms">Arabic Male (MMS Arabic)</option>
     </select>
   </div>
@@ -109,17 +109,17 @@
       <input type="range" id="speedSlider" min="0.70" max="1.50" step="0.05" value="0.95">
     </div>
     <div class="slider-box">
-      <label>Pitch: <span id="pitchVal">1.00</span>x</label>
-      <input type="range" id="pitchSlider" min="0.75" max="1.35" step="0.05" value="1.00">
+      <label>Pitch: <span id="pitchVal">0.95</span>x</label>
+      <input type="range" id="pitchSlider" min="0.75" max="1.35" step="0.05" value="0.95">
     </div>
     <div class="slider-box">
-      <label>Pause: <span id="pauseVal">0.5</span>s</label>
-      <input type="range" id="pauseSlider" min="0.0" max="1.2" step="0.1" value="0.5">
+      <label>Pause: <span id="pauseVal">0.6</span>s</label>
+      <input type="range" id="pauseSlider" min="0.0" max="1.2" step="0.1" value="0.6">
     </div>
   </div>
 
   <button id="btn" onclick="generate()">Generate Story Voice</button>
-  <div id="status">Ready. Adjust Speed, Pitch, and Pause independently!</div>
+  <div id="status">Ready! Each voice loads with its own custom preset.</div>
   <audio id="player" controls playsinline></audio>
   <a id="downloadBtn" class="download-btn" download="story-voice.wav">Download Baked WAV</a>
   <script type="module">
@@ -140,18 +140,78 @@
     const downloadBtn = document.getElementById('downloadBtn');
     const status = document.getElementById('status');
 
+    // Tailored starting presets + memory per voice (saved in browser localStorage too)
+    const defaultPresets = {
+      am_michael: { speed: 0.95, pitch: 0.95, pause: 0.6 }, // Warm, emotional pacing
+      am_fenrir:  { speed: 0.90, pitch: 0.90, pause: 0.7 }, // Deep, cinematic weight
+      am_adam:    { speed: 1.15, pitch: 1.15, pause: 0.3 }, // Classic "In This Town" punchy tone
+      am_onyx:    { speed: 0.90, pitch: 0.95, pause: 0.6 }, // Calm, reflective narration
+      bm_george:  { speed: 0.95, pitch: 1.00, pause: 0.5 }, // Gentle British storytelling
+      ar_mms:     { speed: 1.00, pitch: 1.05, pause: 0.4 }  // Clear Arabic narration
+    };
+
+    let savedSettings = JSON.parse(localStorage.getItem('kokoroVoicePresets') || 'null') || structuredClone(defaultPresets);
+
     let kokoroTTS = null;
     let arabicTTS = null;
     let lastRawChunks = null;
     let lastSampleRate = 24000;
+    let detectedBackend = null;
 
-    deviceBadge.innerText = isAndroid
-      ? "Android Mode Ready (Crystal-Clear Neural Speed & Pitch)"
-      : "Desktop Mode Ready (Crystal-Clear Neural Speed & Pitch)";
+    // Safely test if Chrome actually has a working GPU adapter before using WebGPU
+    async function detectBestBackend() {
+      if (detectedBackend) return detectedBackend;
+      let canUseWebGPU = false;
+      if (navigator.gpu) {
+        try {
+          const adapter = await navigator.gpu.requestAdapter();
+          if (adapter) canUseWebGPU = true;
+        } catch (e) {
+          canUseWebGPU = false;
+        }
+      }
+      if (isAndroid) {
+        detectedBackend = canUseWebGPU ? { dtype: "q4f16", device: "webgpu" } : { dtype: "q4", device: "wasm" };
+      } else {
+        detectedBackend = canUseWebGPU ? { dtype: "fp32", device: "webgpu" } : { dtype: "q8", device: "wasm" };
+      }
+      deviceBadge.innerText = `${isAndroid ? "Android" : "Laptop/PC"} Ready (${detectedBackend.device.toUpperCase()} Safe Mode)`;
+      return detectedBackend;
+    }
+
+    detectBestBackend();
+
+    function applyVoicePreset(voiceKey) {
+      const preset = savedSettings[voiceKey] || defaultPresets[voiceKey] || { speed: 1.0, pitch: 1.0, pause: 0.5 };
+      speedSlider.value = preset.speed;
+      pitchSlider.value = preset.pitch;
+      pauseSlider.value = preset.pause;
+
+      speedVal.innerText = parseFloat(preset.speed).toFixed(2);
+      pitchVal.innerText = parseFloat(preset.pitch).toFixed(2);
+      pauseVal.innerText = parseFloat(preset.pause).toFixed(1);
+    }
+
+    function saveCurrentVoiceSetting() {
+      const v = voiceSelect.value;
+      savedSettings[v] = {
+        speed: parseFloat(speedSlider.value),
+        pitch: parseFloat(pitchSlider.value),
+        pause: parseFloat(pauseSlider.value)
+      };
+      localStorage.setItem('kokoroVoicePresets', JSON.stringify(savedSettings));
+    }
+
+    // Load initial preset for default selected voice
+    applyVoicePreset(voiceSelect.value);
 
     voiceSelect.onchange = () => {
+      applyVoicePreset(voiceSelect.value);
       if (voiceSelect.value === 'ar_mms' && !/[\u0600-\u06FF]/.test(textBox.value)) {
         textBox.value = "في هذه المدينة، كل منزل له باب أزرق. الجميع ما عداي.";
+      }
+      if (lastRawChunks) {
+        status.innerText = "Loaded saved settings for this voice. Tap Generate to hear the new voice!";
       }
     };
 
@@ -206,10 +266,19 @@
 
     speedSlider.oninput = () => {
       speedVal.innerText = parseFloat(speedSlider.value).toFixed(2);
-      if (lastRawChunks) status.innerText = "Speed changed—tap Generate Story Voice to apply neural speed.";
+      saveCurrentVoiceSetting();
+      if (lastRawChunks) status.innerText = "Speed saved for this voice—tap Generate to apply.";
     };
-    pitchSlider.oninput = () => { pitchVal.innerText = parseFloat(pitchSlider.value).toFixed(2); rebuildAudio(); };
-    pauseSlider.oninput = () => { pauseVal.innerText = parseFloat(pauseSlider.value).toFixed(1); rebuildAudio(); };
+    pitchSlider.oninput = () => {
+      pitchVal.innerText = parseFloat(pitchSlider.value).toFixed(2);
+      saveCurrentVoiceSetting();
+      rebuildAudio();
+    };
+    pauseSlider.oninput = () => {
+      pauseVal.innerText = parseFloat(pauseSlider.value).toFixed(1);
+      saveCurrentVoiceSetting();
+      rebuildAudio();
+    };
 
     window.generate = async function() {
       const btn = document.getElementById('btn');
@@ -241,18 +310,15 @@
           }
           lastRawChunks = chunks;
         } else {
-          const hasWebGPU = !!navigator.gpu;
-          const wantedDtype = isAndroid ? (hasWebGPU ? "q4f16" : "q4") : (hasWebGPU ? "fp32" : "q8");
-          const wantedDevice = hasWebGPU ? "webgpu" : "wasm";
-
-          status.innerText = "Loading Kokoro AI Voice...";
+          const backend = await detectBestBackend();
+          status.innerText = `Loading Kokoro AI (${backend.device.toUpperCase()})...`;
           await new Promise(r => setTimeout(r, 50));
 
           if (!kokoroTTS) {
             const { KokoroTTS } = await import(kokoroUrl);
             kokoroTTS = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
-              dtype: wantedDtype,
-              device: wantedDevice
+              dtype: backend.dtype,
+              device: backend.device
             });
           }
 
@@ -269,7 +335,7 @@
 
         rebuildAudio();
         player.play().catch(() => {});
-        status.innerText = "Done! Pitch and Pause update live; tap Generate if you change Speed.";
+        status.innerText = "Done! Settings saved for this voice.";
       } catch (err) {
         status.innerText = "Error: " + err.message;
       }
