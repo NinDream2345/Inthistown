@@ -146,61 +146,25 @@
     let lastSampleRate = 24000;
 
     deviceBadge.innerText = isAndroid
-      ? "Android Lite Mode Ready (Separate Speed & Pitch)"
-      : "Desktop Mode Ready (Separate Speed & Pitch)";
+      ? "Android Mode Ready (Crystal-Clear Neural Speed & Pitch)"
+      : "Desktop Mode Ready (Crystal-Clear Neural Speed & Pitch)";
 
     voiceSelect.onchange = () => {
       if (voiceSelect.value === 'ar_mms' && !/[\u0600-\u06FF]/.test(textBox.value)) {
         textBox.value = "في هذه المدينة، كل منزل له باب أزرق. الجميع ما عداي.";
       }
-      if (lastRawChunks) rebuildAudio();
     };
 
-    // Independent Pitch-Shifting + Time-Stretching using OfflineAudioContext + Granular Resampling
-    function processPitchAndSpeed(chunks, baseRate, speed, pitch, pauseSeconds) {
-      // Step 1: Resample each chunk for independent pitch shift (changes pitch & length)
-      // Step 2: Time-stretch back so final speed matches `speed` cleanly
+    function buildCleanWAV(chunks, baseRate, pitch, pauseSeconds) {
+      const outputRate = Math.round(baseRate * pitch);
       const pauseSamples = Math.floor(baseRate * pauseSeconds);
-      const processedChunks = [];
-
-      for (const chunk of chunks) {
-        // Resample factor for pitch: higher pitch = fewer samples played at baseRate
-        const pitchStep = pitch;
-        const pitchedLen = Math.floor(chunk.length / pitchStep);
-        const pitched = new Float32Array(pitchedLen);
-        for (let i = 0; i < pitchedLen; i++) {
-          const idx = i * pitchStep;
-          const i0 = Math.floor(idx);
-          const i1 = Math.min(chunk.length - 1, i0 + 1);
-          const frac = idx - i0;
-          pitched[i] = chunk[i0] * (1 - frac) + chunk[i1] * frac;
-        }
-
-        // Now stretch/compress `pitched` using overlap-add (WSOLA-lite) so playback duration matches `chunk.length / speed`
-        const targetLen = Math.floor(chunk.length / speed);
-        const stretched = new Float32Array(targetLen);
-        const winSize = Math.floor(baseRate * 0.04); // 40ms window
-        const hopOut = Math.floor(winSize / 2);
-        const ratio = pitched.length / targetLen;
-
-        for (let outPos = 0; outPos < targetLen - winSize; outPos += hopOut) {
-          const inPos = Math.floor(outPos * ratio);
-          for (let j = 0; j < winSize; j++) {
-            if (inPos + j < pitched.length && outPos + j < targetLen) {
-              const win = 0.5 * (1 - Math.cos((2 * Math.PI * j) / winSize));
-              stretched[outPos + j] += pitched[inPos + j] * win;
-            }
-          }
-        }
-        processedChunks.push(stretched);
-      }
-
-      const totalLength = processedChunks.reduce((sum, arr) => sum + arr.length + pauseSamples, 0);
+      const totalLength = chunks.reduce((sum, arr) => sum + arr.length + pauseSamples, 0);
       const merged = new Float32Array(totalLength);
+
       let offset = 0;
-      for (const c of processedChunks) {
-        merged.set(c, offset);
-        offset += c.length + pauseSamples;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.length + pauseSamples;
       }
 
       const buffer = new ArrayBuffer(44 + merged.length * 2);
@@ -214,8 +178,8 @@
       view.setUint32(16, 16, true);
       view.setUint16(20, 1, true);
       view.setUint16(22, 1, true);
-      view.setUint32(24, baseRate, true);
-      view.setUint32(28, baseRate * 2, true);
+      view.setUint32(24, outputRate, true);
+      view.setUint32(28, outputRate * 2, true);
       view.setUint16(32, 2, true);
       view.setUint16(34, 16, true);
       writeString(36, 'data');
@@ -230,18 +194,20 @@
 
     function rebuildAudio() {
       if (!lastRawChunks) return;
-      const speed = parseFloat(speedSlider.value);
       const pitch = parseFloat(pitchSlider.value);
       const pause = parseFloat(pauseSlider.value);
 
-      const blob = processPitchAndSpeed(lastRawChunks, lastSampleRate, speed, pitch, pause);
+      const blob = buildCleanWAV(lastRawChunks, lastSampleRate, pitch, pause);
       const url = URL.createObjectURL(blob);
       player.src = url;
       downloadBtn.href = url;
       downloadBtn.style.display = "block";
     }
 
-    speedSlider.oninput = () => { speedVal.innerText = parseFloat(speedSlider.value).toFixed(2); rebuildAudio(); };
+    speedSlider.oninput = () => {
+      speedVal.innerText = parseFloat(speedSlider.value).toFixed(2);
+      if (lastRawChunks) status.innerText = "Speed changed—tap Generate Story Voice to apply neural speed.";
+    };
     pitchSlider.oninput = () => { pitchVal.innerText = parseFloat(pitchSlider.value).toFixed(2); rebuildAudio(); };
     pauseSlider.oninput = () => { pauseVal.innerText = parseFloat(pauseSlider.value).toFixed(1); rebuildAudio(); };
 
@@ -249,6 +215,7 @@
       const btn = document.getElementById('btn');
       const rawText = textBox.value.trim();
       const selectedVoice = voiceSelect.value;
+      const speed = parseFloat(speedSlider.value);
       if (!rawText) return;
 
       btn.disabled = true;
@@ -293,7 +260,7 @@
           for (let i = 0; i < sentences.length; i++) {
             status.innerText = `Generating sentence ${i + 1} of ${sentences.length}...`;
             await new Promise(r => setTimeout(r, 20));
-            const result = await kokoroTTS.generate(sentences[i], { voice: selectedVoice });
+            const result = await kokoroTTS.generate(sentences[i], { voice: selectedVoice, speed: speed });
             chunks.push(result.audio);
             lastSampleRate = result.sampling_rate || 24000;
           }
@@ -302,7 +269,7 @@
 
         rebuildAudio();
         player.play().catch(() => {});
-        status.innerText = "Done! Tweak Speed, Pitch, or Pause anytime—Download updates live.";
+        status.innerText = "Done! Pitch and Pause update live; tap Generate if you change Speed.";
       } catch (err) {
         status.innerText = "Error: " + err.message;
       }
